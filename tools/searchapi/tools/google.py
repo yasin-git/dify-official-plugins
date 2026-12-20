@@ -64,37 +64,27 @@ class SearchAPI:
                 toret += res["answer_box"]["snippet"] + "\n"
             if "knowledge_graph" in res and "description" in res["knowledge_graph"]:
                 toret += res["knowledge_graph"]["description"] + "\n"
-            if "organic_results" in res and "snippet" in res["organic_results"][0]:
-                for item in res["organic_results"]:
-                    toret += (
-                        "content: "
-                        + item["snippet"]
-                        + "\n"
-                        + "link: "
-                        + item["link"]
-                        + "\n"
-                    )
-            if toret == "":
-                toret = "No good search result found"
+            for item in res.get("organic_results") or []:
+                if isinstance(item, dict) and item.get("snippet") and item.get("link"):
+                    toret += f"content: {item['snippet']}\nlink: {item['link']}\n"
         elif type == "link":
-            if "answer_box" in res and "organic_result" in res["answer_box"]:
-                if "title" in res["answer_box"]["organic_result"]:
-                    toret = f"[{res['answer_box']['organic_result']['title']}]({res['answer_box']['organic_result']['link']})\n"
-            elif "organic_results" in res and "link" in res["organic_results"][0]:
-                toret = ""
-                for item in res["organic_results"]:
-                    toret += f"[{item['title']}]({item['link']})\n"
-            elif "related_questions" in res and "link" in res["related_questions"][0]:
-                toret = ""
-                for item in res["related_questions"]:
-                    toret += f"[{item['title']}]({item['link']})\n"
-            elif "related_searches" in res and "link" in res["related_searches"][0]:
-                toret = ""
-                for item in res["related_searches"]:
-                    toret += f"[{item['title']}]({item['link']})\n"
-            else:
-                toret = "No good search result found"
-        return toret
+            answer = (res.get("answer_box") or {}).get("organic_result")
+            for results in (
+                [answer],
+                res.get("organic_results"),
+                res.get("related_questions"),
+                res.get("related_searches"),
+            ):
+                for item in results or []:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("title")
+                        and item.get("link")
+                    ):
+                        toret += f"[{item['title']}]({item['link']})\n"
+                if toret:
+                    break
+        return toret or "No good search result found"
 
 
 class GoogleTool(Tool):

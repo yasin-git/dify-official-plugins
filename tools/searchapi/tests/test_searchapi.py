@@ -397,3 +397,129 @@ def test_google_request_exception_yields_friendly_message():
     assert any(m[0] == "text" and "boom" in m[1] for m in messages), (
         f"expected friendly error message containing 'boom', got {messages!r}"
     )
+
+
+# Response parsing and message emission.
+
+
+def test_empty_result_lists_use_the_existing_message():
+    empty = "No good search result found"
+    for module, field in (
+        (google, "organic_results"),
+        (google_news, "organic_results"),
+        (google_news, "top_stories"),
+        (google_jobs, "jobs"),
+    ):
+        for mode in ("text", "link"):
+            assert module.SearchAPI._process_response({field: []}, mode) == empty
+    for field in ("related_questions", "related_searches"):
+        assert google.SearchAPI._process_response({field: []}, "link") == empty
+    assert youtube_transcripts.SearchAPI._process_response({"transcripts": []}) == empty
+
+
+def test_google_keeps_complete_results_in_order_in_both_modes():
+    complete = {"title": "A", "snippet": "One", "link": "https://a"}
+    no_snippet = {"title": "B", "link": "https://b"}
+    last = {"snippet": "Two", "link": "https://c"}
+    for rows, links in (
+        ([{}, complete, no_snippet, last], "[A](https://a)\n[B](https://b)\n"),
+        ([no_snippet, complete, last, {}], "[B](https://b)\n[A](https://a)\n"),
+    ):
+        payload = {"organic_results": [*rows, {"title": "D", "snippet": "No URL"}]}
+        assert google.SearchAPI._process_response(payload, "text") == (
+            "content: One\nlink: https://a\ncontent: Two\nlink: https://c\n"
+        )
+        assert google.SearchAPI._process_response(payload, "link") == links
+
+
+def test_google_preserves_answer_and_chooses_first_usable_link_category():
+    parse = google.SearchAPI._process_response
+    row = {"title": "A", "link": "https://a"}
+    payload = {
+        "answer_box": {"answer": "42", "organic_result": row},
+        "organic_results": [],
+        "related_questions": [{"title": "Q", "link": "https://q"}],
+        "related_searches": [row],
+    }
+    assert parse(payload, "text") == "42\n"
+    assert parse(payload, "link") == "[A](https://a)\n"
+    for incomplete in ({"title": "Missing URL"}, {"link": "https://a"}):
+        payload["answer_box"]["organic_result"] = incomplete
+        assert parse(payload, "link") == "[Q](https://q)\n"
+    payload["related_questions"] = [{}]
+    assert parse(payload, "link") == "[A](https://a)\n"
+    payload["related_searches"] = [{"query": "Other", "link": "https://other"}]
+    assert parse(payload, "link") == "No good search result found"
+
+
+def test_news_keeps_snippets_and_stories_but_prefers_organic_links():
+    article = {"title": "A", "link": "https://a", "snippet": "One"}
+    headline = {"title": "B", "link": "https://b"}
+    story = {"title": "News", "link": "https://news"}
+    for rows in ([article, headline], [headline, article]):
+        payload = {"organic_results": rows, "top_stories": [story]}
+        assert google_news.SearchAPI._process_response(payload, "text") == (
+            "content: One\nlink: https://a\ntitle: News\nlink: https://news\n"
+        )
+    assert (
+        google_news.SearchAPI._process_response(
+            {"organic_results": [article], "top_stories": [story]}, "link"
+        )
+        == "[A](https://a)\n"
+    )
+
+
+def test_news_invocation_falls_back_to_stories():
+    tool = _make_tool(google_news.GoogleNewsTool, {"searchapi_api_key": "dummy"})
+    for organic in ([], [{"title": "No URL"}]):
+        response = _FakeResponse(
+            {
+                "organic_results": organic,
+                "top_stories": [{"title": "N", "link": "https://n"}],
+            }
+        )
+        with mock.patch.object(google_news.requests, "get", return_value=response):
+            params = {"query": "news", "result_type": "link"}
+            assert list(tool._invoke(params)) == [("link", "[N](https://n)\n")]
+
+
+def test_jobs_require_only_fields_used_by_the_selected_mode():
+    job = {
+        "title": "Dev",
+        "company_name": "Co",
+        "description": "Build",
+        "apply_link": "https://a",
+    }
+    for field in job:
+        partial = {k: v for k, v in job.items() if k != field}
+        for rows in ([partial, job], [job, partial]):
+            text = "title: Dev\ncompany_name: Cocontent: Build\n"
+            link = "[Dev - Co](https://a)\n"
+            parse = google_jobs.SearchAPI._process_response
+            assert parse({"jobs": rows}, "text") == text * (
+                2 if field == "apply_link" else 1
+            )
+            assert parse({"jobs": rows}, "link") == link * (
+                2 if field == "description" else 1
+            )
+
+
+def test_transcripts_keep_text_order_and_trailing_space():
+    rows = [{}, {"text": "Hello"}, {"start": 1}, {"text": "world"}, {}]
+    assert (
+        youtube_transcripts.SearchAPI._process_response({"transcripts": rows})
+        == "Hello world "
+    )
+
+
+def test_explicit_errors_take_precedence_over_results():
+    payload = {
+        "error": "No results",
+        "organic_results": [],
+        "jobs": [],
+        "transcripts": [],
+    }
+    for module in (google, google_news, google_jobs):
+        for mode in ("text", "link"):
+            assert module.SearchAPI._process_response(payload, mode) == "No results"
+    assert youtube_transcripts.SearchAPI._process_response(payload) == "No results"

@@ -57,28 +57,22 @@ class SearchAPI:
         if "error" in res:
             return res["error"]
         toret = ""
-        if type == "text":
-            if "jobs" in res and "title" in res["jobs"][0]:
-                for item in res["jobs"]:
-                    toret += (
-                        "title: "
-                        + item["title"]
-                        + "\n"
-                        + "company_name: "
-                        + item["company_name"]
-                        + "content: "
-                        + item["description"]
-                        + "\n"
-                    )
-            if toret == "":
-                toret = "No good search result found"
-        elif type == "link":
-            if "jobs" in res and "apply_link" in res["jobs"][0]:
-                for item in res["jobs"]:
-                    toret += f"[{item['title']} - {item['company_name']}]({item['apply_link']})\n"
-            else:
-                toret = "No good search result found"
-        return toret
+        for item in res.get("jobs") or []:
+            if (
+                not isinstance(item, dict)
+                or not item.get("title")
+                or not item.get("company_name")
+            ):
+                continue
+            if type == "text" and item.get("description"):
+                toret += (
+                    f"title: {item['title']}\n"
+                    f"company_name: {item['company_name']}"
+                    f"content: {item['description']}\n"
+                )
+            elif type == "link" and item.get("apply_link"):
+                toret += f"[{item['title']} - {item['company_name']}]({item['apply_link']})\n"
+        return toret or "No good search result found"
 
 
 class GoogleJobsTool(Tool):

@@ -50,12 +50,10 @@ class SearchAPI:
         if "error" in res:
             return res["error"]
         toret = ""
-        if "transcripts" in res and "text" in res["transcripts"][0]:
-            for item in res["transcripts"]:
+        for item in res.get("transcripts") or []:
+            if isinstance(item, dict) and item.get("text"):
                 toret += item["text"] + " "
-        if toret == "":
-            toret = "No good search result found"
-        return toret
+        return toret or "No good search result found"
 
 
 class YoutubeTranscriptsTool(Tool):

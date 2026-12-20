@@ -58,38 +58,24 @@ class SearchAPI:
             return res["error"]
         toret = ""
         if type == "text":
-            if "organic_results" in res and "snippet" in res["organic_results"][0]:
-                for item in res["organic_results"]:
-                    toret += (
-                        "content: "
-                        + item["snippet"]
-                        + "\n"
-                        + "link: "
-                        + item["link"]
-                        + "\n"
-                    )
-            if "top_stories" in res and "title" in res["top_stories"][0]:
-                for item in res["top_stories"]:
-                    toret += (
-                        "title: "
-                        + item["title"]
-                        + "\n"
-                        + "link: "
-                        + item["link"]
-                        + "\n"
-                    )
-            if toret == "":
-                toret = "No good search result found"
+            for item in res.get("organic_results") or []:
+                if isinstance(item, dict) and item.get("snippet") and item.get("link"):
+                    toret += f"content: {item['snippet']}\nlink: {item['link']}\n"
+            for item in res.get("top_stories") or []:
+                if isinstance(item, dict) and item.get("title") and item.get("link"):
+                    toret += f"title: {item['title']}\nlink: {item['link']}\n"
         elif type == "link":
-            if "organic_results" in res and "title" in res["organic_results"][0]:
-                for item in res["organic_results"]:
-                    toret += f"[{item['title']}]({item['link']})\n"
-            elif "top_stories" in res and "title" in res["top_stories"][0]:
-                for item in res["top_stories"]:
-                    toret += f"[{item['title']}]({item['link']})\n"
-            else:
-                toret = "No good search result found"
-        return toret
+            for category in ("organic_results", "top_stories"):
+                for item in res.get(category) or []:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("title")
+                        and item.get("link")
+                    ):
+                        toret += f"[{item['title']}]({item['link']})\n"
+                if toret:
+                    break
+        return toret or "No good search result found"
 
 
 class GoogleNewsTool(Tool):
